@@ -1,0 +1,26 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environment
+.venv/
+.venv*/
+env/
+venv/
+ENV/
+
+# Cloned reference research repositories
+nfi_rppg/
+yarppg/
+
+# Scratch and temporary files
+scratch/
+*.tmp
+
+# IDE & OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

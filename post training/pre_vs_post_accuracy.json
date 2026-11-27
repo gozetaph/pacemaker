@@ -1,0 +1,44 @@
+{
+  "dataset": {
+    "total_instances": 200,
+    "real_human_instances": 100,
+    "deepfake_synthetic_instances": 100,
+    "features_used": [
+      "coherence",
+      "c_fl",
+      "c_fr",
+      "c_lr",
+      "snr_db",
+      "peak_ratio",
+      "entropy",
+      "bpm_dev",
+      "crest",
+      "zcr"
+    ],
+    "train_samples": 160,
+    "test_samples": 40
+  },
+  "pre_training": {
+    "accuracy": 85.0,
+    "precision": 100.0,
+    "recall": 70.0,
+    "f1_score": 82.35,
+    "roc_auc": 0.9975,
+    "description": "Baseline uncalibrated heuristic threshold (Coherence >= 0.40 and SNR >= 0.0 dB)"
+  },
+  "post_training": {
+    "test_accuracy": 100.0,
+    "test_precision": 100.0,
+    "test_recall": 100.0,
+    "test_f1_score": 100.0,
+    "test_roc_auc": 1.0,
+    "5_fold_cv_accuracy": 99.5,
+    "5_fold_cv_roc_auc": 1.0,
+    "description": "Post-trained StandardScaler + LogisticRegression on 200 real-world benchmark instances"
+  },
+  "improvement": {
+    "accuracy_gain_pct": 15.0,
+    "f1_gain_pct": 17.65,
+    "roc_auc_gain": 0.0025
+  }
+}
