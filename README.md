@@ -121,6 +121,18 @@ The current model was trained on **183 distinct videos** (**737** training windo
 
 Plus 1 additional local real talking-face sample (`real_human.mp4`, 20 windows) and 4 local demo copies of the NFI clips (`9` windows).
 
+### Dataset Evaluation Statistics
+
+![PACEMAKER dataset evaluation statistics](docs/dataset_stats.png)
+
+| Dataset | Type | Videos | Video-Level Detection |
+| :--- | :--- | :---: | :---: |
+| **NFI Synthetic Portraits** | AI-generated (Fake) | 48 | **83.3%** |
+| **Celeb-real** | Real human | 44 | **72.7%** |
+| **YouTube-real** | Real human | 45 | **71.1%** |
+| **Celeb-DF (`Celeb-synthesis`)** | Face-swap (Fake) | 45 | **37.8%** |
+| **Overall (5-Fold Group CV)** | All 4 datasets | **182** | **66.5% (ROC-AUC 0.765)** |
+
 ---
 
 ## Project Structure
