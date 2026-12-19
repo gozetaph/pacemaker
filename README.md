@@ -60,11 +60,17 @@ $$R_n = \frac{R}{\bar{R}}, \qquad G_n = \frac{G}{\bar{G}}, \qquad B_n = \frac{B}
 
 Then two standard rPPG formulas pull the pulse out of the noise:
 
-- **POS** (cancels shifting room light):
-  $$S_1 = G_n - B_n, \qquad S_2 = -2R_n + G_n + B_n, \qquad \text{POS} = S_1 + \frac{\sigma(S_1)}{\sigma(S_2)} S_2$$
+**POS** (cancels shifting room light):
 
-- **CHROM** (cancels shiny skin glare):
-  $$X = 3R_n - 2G_n, \qquad Y = 1.5R_n + G_n - 1.5B_n, \qquad \text{CHROM} = X - \frac{\sigma(X)}{\sigma(Y)} Y$$
+$$
+S_1 = G_n - B_n, \qquad S_2 = -2R_n + G_n + B_n, \qquad \text{POS} = S_1 + \frac{\sigma(S_1)}{\sigma(S_2)} S_2
+$$
+
+**CHROM** (cancels shiny skin glare):
+
+$$
+X = 3R_n - 2G_n, \qquad Y = 1.5R_n + G_n - 1.5B_n, \qquad \text{CHROM} = X - \frac{\sigma(X)}{\sigma(Y)} Y
+$$
 
 Both signals are scaled to the same strength and added together:
 
@@ -92,8 +98,12 @@ $$\text{Coherence} = \frac{c_{fl} + c_{fr}}{2}$$
 ### 6. Finding heart rate and signal quality (FFT & SNR)
 Using Welch's frequency spectrum, we pick the strongest frequency peak $f_{\text{peak}}$ in the heart-rate band:
 
-- **Signal-to-Noise Ratio (dB)**: compares energy near the heartbeat ($f_{\text{peak}} \pm 0.15\text{ Hz}$) to the rest of the band:
-  $$\text{SNR}_{\text{dB}} = 10 \log_{10}\left(\frac{P_{\text{signal}}}{P_{\text{noise}}}\right)$$
+- **Signal-to-Noise Ratio (dB)**: compares the power near the heartbeat (within 0.15 Hz of the peak) to the noise in the rest of the band:
+
+$$
+\text{SNR}_{\text{dB}} = 10 \cdot \log_{10}\left(\frac{P_{\text{signal}}}{P_{\text{noise}}}\right)
+$$
+
 - **Prominence**: peak height divided by the median power (how clearly the heartbeat stands out).
 - **Entropy**: measures whether the energy sits in one clean rhythm (low) or spreads out like random noise (high).
 - **Zero-Crossing Rate (Hz)**: how many times the wave crosses zero per second, independent of camera frame rate.
