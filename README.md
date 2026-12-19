@@ -106,6 +106,23 @@ A feed is marked **REAL HUMAN** when:
 
 ---
 
+## Datasets
+
+The current model was trained on **183 distinct videos** (**737** training windows: `370` real, `367` fake) collected from these public datasets:
+
+- **Real human & face-swap videos (Celeb-DF v2)** — [gonnerthetooner/deepfake_video_data](https://huggingface.co/datasets/gonnerthetooner/deepfake_video_data)
+  - `YouTube-real`: 45 real human videos (179 windows)
+  - `Celeb-real`: 44 real human videos (171 windows)
+  - `Celeb-synthesis`: 45 face-swap deepfake videos (177 windows)
+- **AI-generated portrait videos (Netherlands Forensic Institute)** — [NetherlandsForensicInstitute/synthetic-portrait-videos](https://huggingface.co/datasets/NetherlandsForensicInstitute/synthetic-portrait-videos)
+  - 48 synthetic videos across Sora, Runway, Pika, KlingAI, Luma, and PixVerse (181 windows)
+- **Clinical human pulse ground truth (UBFC-rPPG, supported by `train.py --online`)** — [thachha901/UBFC](https://huggingface.co/datasets/thachha901/UBFC)
+  - 42 human subjects with recorded pulse waveforms (used as a reference dataset; not mixed into the final video-only model)
+
+Plus 1 additional local real talking-face sample (`real_human.mp4`, 20 windows) and 4 local demo copies of the NFI clips (`9` windows).
+
+---
+
 ## Project Structure
 
 ```text
