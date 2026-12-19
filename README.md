@@ -30,6 +30,11 @@ The program runs in four simple steps:
 4. **Decide REAL or FAKE (`pacemaker/core/classifier.py`)**
    Those numbers go into a lightweight machine learning model (**Gradient Boosting**) combined with basic biological checks to produce a **REAL HUMAN** or **DEEPFAKE DETECTED** verdict.
 
+**Short words used in this section:**
+- **AI**: Artificial Intelligence
+- **rPPG**: Remote Photoplethysmography (measuring pulse from a camera without touching the skin)
+- **RGB**: Red, Green, and Blue color values
+
 ---
 
 ## The Math Behind It
@@ -104,6 +109,17 @@ A feed is marked **REAL HUMAN** when:
 - Signal quality is clean enough ($\text{SNR} \ge -5.5\text{ dB}$)
 - Heart rate is in a realistic human range ($48\text{–}140\text{ BPM}$)
 
+**Short words used in this section:**
+- **POS**: Plane-Orthogonal-to-Skin (a math method that removes room-light changes)
+- **CHROM**: Chrominance-based method (a color formula that removes shiny skin glare)
+- **Hz**: Hertz (cycles or waves per second)
+- **BPM**: Beats Per Minute (heart rate speed)
+- **FFT**: Fast Fourier Transform (turns a wave over time into a list of speeds/frequencies)
+- **SNR**: Signal-to-Noise Ratio (how strong the real signal is compared to background noise)
+- **dB**: Decibels (the unit used to measure SNR)
+- **$c_{fl}$ / $c_{fr}$**: Correlation between forehead and left cheek ($fl$) or right cheek ($fr$)
+- **ML**: Machine Learning
+
 ---
 
 ## Datasets
@@ -132,6 +148,14 @@ Plus 1 additional local real talking-face sample (`real_human.mp4`, 20 windows) 
 | **YouTube-real** | Real human | 45 | **71.1%** |
 | **Celeb-DF (`Celeb-synthesis`)** | Face-swap (Fake) | 45 | **37.8%** |
 | **Overall (5-Fold Group CV)** | All 4 datasets | **182** | **66.5% (ROC-AUC 0.765)** |
+
+**Short words used in this section:**
+- **Celeb-DF v2**: Celebrity Deepfake dataset version 2
+- **NFI**: Netherlands Forensic Institute
+- **UBFC-rPPG**: University of Burgundy Franche-Comté remote PPG dataset
+- **CV**: Cross-Validation (testing the model on videos it did not train on)
+- **ROC-AUC**: Receiver Operating Characteristic – Area Under the Curve (a score from 0.5 to 1.0 showing how well the model separates real from fake)
+- **n**: Number of videos tested
 
 ---
 
@@ -162,6 +186,11 @@ pacemaker/
 └── tests/              # Unit tests
 ```
 
+**Short words used in this section:**
+- **ROI**: Region of Interest (the small forehead or cheek box we measure)
+- **UI**: User Interface (the app window and buttons)
+- **ONNX**: Open Neural Network Exchange (a file format for saving trained neural networks)
+
 ---
 
 ## Quick Start
@@ -183,6 +212,11 @@ python train.py
 ```
 
 If you want to try demo clips in the UI, place videos named `real_human.mp4`, `fake_sora.mp4`, `fake_runway.mp4`, `fake_kling.mp4`, or `fake_pika.mp4` inside `data/samples/` (or use **Open Video** to pick any video file).
+
+**Short words used in this section:**
+- **venv**: Virtual Environment (an isolated Python folder for this project's packages)
+- **pip**: Package Installer for Python
+- **-m / -s / -v**: Short Python flags for module (`-m`), start folder (`-s`), and verbose output (`-v`)
 
 ---
 
