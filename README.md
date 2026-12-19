@@ -21,11 +21,11 @@ The program runs in four simple steps:
    Normal room light, camera glare, and small head movements add noise. Over an 8-second window, the program cleans the color signal, keeps only heartbeat speeds (**45 to 144 beats per minute**), and removes slow drift and static.
 
 3. **Measure the heartbeat (`pacemaker/core/features.py`)**
-   The program measures simple clues from the three waves:
-   - Do the forehead and cheeks rise and fall together?
-   - Is there one clear heartbeat speed?
-   - How strong is that beat compared to background noise?
-   - Does the wave look smooth and regular, or random?
+   The program measures four simple clues from the three waves:
+   - Whether the forehead and cheeks rise and fall together (spatial coherence)
+   - Whether there is one clear heartbeat speed (BPM)
+   - How strong that beat is compared to background noise (SNR and prominence)
+   - Whether the wave looks smooth and regular or random (entropy and wave shape)
 
 4. **Decide REAL or FAKE (`pacemaker/core/classifier.py`)**
    Those numbers go into a lightweight machine learning model (**Gradient Boosting**) combined with basic biological checks to produce a **REAL HUMAN** or **DEEPFAKE DETECTED** verdict.
