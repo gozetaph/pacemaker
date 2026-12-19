@@ -1,116 +1,149 @@
-import os
+from pathlib import Path
+from typing import Any
+
 import joblib
 import numpy as np
 
-FEATURE_COLS = [
-    "coherence", "c_fl", "c_fr", "c_lr", "snr_db",
-    "peak_ratio", "entropy", "bpm_dev", "crest", "zcr"
-]
+from pacemaker import MODELS_DIR
+from pacemaker.core.features import FEATURE_COLS
+
+DEFAULT_MODEL = MODELS_DIR / "classifier.joblib"
+
+MIN_VALID_BPM = 48.0
+MAX_VALID_BPM = 140.0
+
+ML_BLEND_WEIGHT = 0.70
+HEURISTIC_BLEND_WEIGHT = 0.30
+
+# Heuristic score weights (sum to 1.0)
+COHERENCE_WEIGHT = 0.30
+PROMINENCE_WEIGHT = 0.30
+SNR_WEIGHT = 0.15
+AGREEMENT_WEIGHT = 0.15
+VALID_BPM_WEIGHT = 0.10
+
+# Heuristic linear scaling windows (lower_bound, span)
+DEFAULT_SNR_DB = -5.0
+COHERENCE_SCORE_LOWER = 0.08
+COHERENCE_SCORE_SPAN = 0.32
+PROMINENCE_SCORE_LOWER = 2.0
+PROMINENCE_SCORE_SPAN = 4.0
+SNR_SCORE_LOWER = -2.0
+SNR_SCORE_SPAN = 5.0
+
+# Biological authenticity thresholds
+ANTIPHASE_CORR_LIMIT = -0.05
+MIN_ARTERIAL_SYNC = 0.08
+REAL_ARTERIAL_SYNC = 0.10
+MIN_SIGNAL_SNR_DB = -5.5
+REAL_PROB_THRESHOLD = 0.40
+FAKE_CONFIDENCE_FLOOR = 0.75
+MAX_ANTIPHASE_CONFIDENCE_BOOST = 0.20
 
 
-def _find_model(filename="classifier.joblib"):
-    candidates = [
-        os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "models", filename),
-        os.path.join(os.path.dirname(os.path.dirname(__file__)), "models", filename),
-        os.path.join(os.getcwd(), "models", filename),
-        os.path.join(os.getcwd(), "pacemaker", "models", filename),
-    ]
-    existing = [c for c in candidates if os.path.isfile(c)]
-    if existing:
-        return max(existing, key=os.path.getmtime)
-    return candidates[0]
+def _scale_to_unit(value: float, lower: float, span: float) -> float:
+    """Linearly clamp value from [lower, lower + span] into [0.0, 1.0]."""
+    return float(np.clip((value - lower) / span, 0.0, 1.0))
 
 
 class DeepfakeClassifier:
-    """Biometric Discrimination Engine combining trained Machine Learning pipeline
-    (StandardScaler + LogisticRegression on rPPG feature vectors) with NFI Physiological Gates.
-    """
+    """Decides REAL vs FAKE by combining a trained ML model with biological blood-flow rules."""
 
-    def __init__(self, coherence_threshold: float = 0.10, model_path: str = None):
-        self.coherence_threshold = coherence_threshold
+    def __init__(self, model_path: Path = DEFAULT_MODEL) -> None:
         self._model = None
-        path = model_path or _find_model("classifier.joblib")
-        if os.path.isfile(path):
+        path = Path(model_path)
+        if path.is_file():
             try:
                 self._model = joblib.load(path)
-            except Exception as e:
-                print(f"[DeepfakeClassifier] Warning: Could not load trained ML model from {path}: {e}")
+            except Exception as exc:
+                print(f"[DeepfakeClassifier] Could not load model {path}: {exc}")
 
-    def predict(self, feats: dict) -> dict:
-        prominence = feats.get("prominence", 1.0)
-        coherence = feats.get("coherence", 0.0)
-        snr_db = feats.get("snr_db", -5.0)
-        bpm = feats.get("bpm", 0.0)
-
-        # 1. Heuristic component scores
-        c_score = float(np.clip((coherence - 0.08) / 0.32, 0.0, 1.0))
-        p_score = float(np.clip((prominence - 2.0) / 4.0, 0.0, 1.0))
-        s_score = float(np.clip((snr_db + 2.0) / 5.0, 0.0, 1.0))
-        bpm_valid = 1.0 if (48.0 <= bpm <= 140.0) else 0.0
-        time_freq_agreement = feats.get("time_freq_agreement", 0.0)
-        tf_score = float(time_freq_agreement)
-
-        heuristic_prob = float(
-            0.30 * c_score +
-            0.30 * p_score +
-            0.15 * s_score +
-            0.15 * tf_score +
-            0.10 * bpm_valid
-        )
-
-        # 2. Machine Learning Pipeline Inference (when trained model is loaded)
-        if self._model is not None:
-            try:
-                x_vec = np.array([[float(feats.get(c, 0.0)) for c in FEATURE_COLS]], dtype=np.float64)
-                ml_prob = float(self._model.predict_proba(x_vec)[0, 1])
-                prob_real = float(0.70 * ml_prob + 0.30 * heuristic_prob)
-            except Exception:
-                prob_real = heuristic_prob
-        else:
-            prob_real = heuristic_prob
-
-        c_fl = feats.get("c_fl", 0.0)
-        c_fr = feats.get("c_fr", 0.0)
-        max_facial_corr = max(c_fl, c_fr)
-        min_facial_corr = min(c_fl, c_fr)
-
-        # Multi-Biometric Authenticity Gate (with Asymmetrical Real-World Lighting Compensation):
-        # A deepfake displays synthetic artifacts:
-        # 1. Both cheeks are anti-phase to the midline frontal bone (pure synthetic frame-to-frame noise):
-        both_antiphase = (c_fl < -0.05 and c_fr < -0.05)
-        # 2. No facial region possesses positive cardiac synchrony:
-        no_arterial_sync = (max_facial_corr < 0.08)
-        # 3. Pathological SNR or low ML probability:
-        low_signal_quality = (snr_db < -5.5) or (prob_real < 0.30)
-
-        is_fake = both_antiphase or no_arterial_sync or low_signal_quality
-        is_real = (not is_fake) and (max_facial_corr >= 0.10) and (prob_real >= 0.40) and (bpm_valid > 0)
-
-        # High-Prominence Systolic Override: if peak is extraordinarily sharp (> 4.0x) with valid HR and in-phase primary branch
-        if not is_real and (prominence >= 4.0) and (max_facial_corr >= 0.12) and (bpm_valid > 0) and (not both_antiphase):
-            is_real = True
-
-        verdict = "REAL" if is_real else "FAKE"
-        if is_real:
-            confidence = prob_real
-        else:
-            fake_conf = 1.0 - prob_real
-            if both_antiphase or no_arterial_sync:
-                fake_conf = max(fake_conf, 0.75 + min(0.20, abs(min_facial_corr)))
-            confidence = fake_conf
+    def predict(self, feats: dict[str, Any]) -> dict[str, Any]:
+        """Classify a 5-second biometric feature dictionary into REAL or FAKE with telemetry."""
+        heuristic_prob = self._compute_heuristic_probability(feats)
+        prob_real = self._blend_ml_probability(feats, heuristic_prob)
+        is_real, confidence = self._evaluate_authenticity(feats, prob_real)
 
         return {
-            "verdict": verdict,
+            "verdict": "REAL" if is_real else "FAKE",
             "is_real": is_real,
             "confidence": round(confidence * 100.0, 1),
             "prob_real": round(prob_real, 4),
-            "bpm": bpm,
-            "peak_bpm": feats.get("peak_bpm", 0.0),
-            "delta_bpm": feats.get("delta_bpm", 0.0),
-            "time_freq_agreement": round(time_freq_agreement, 3),
-            "snr_db": round(snr_db, 1),
-            "coherence": round(coherence, 3),
-            "prominence": round(prominence, 2),
-            "c_fl": round(c_fl, 3),
-            "c_fr": round(c_fr, 3)
+            "bpm": float(feats.get("bpm", 0.0)),
+            "snr_db": round(float(feats.get("snr_db", DEFAULT_SNR_DB)), 1),
+            "coherence": round(float(feats.get("coherence", 0.0)), 3),
+            "prominence": round(float(feats.get("prominence", 1.0)), 2),
+            "c_fl": round(float(feats.get("c_fl", 0.0)), 3),
+            "c_fr": round(float(feats.get("c_fr", 0.0)), 3),
         }
+
+    @staticmethod
+    def _compute_heuristic_probability(feats: dict[str, Any]) -> float:
+        """Score physiological pulse quality in [0.0, 1.0] using domain rules."""
+        coherence_score = _scale_to_unit(
+            float(feats.get("coherence", 0.0)), COHERENCE_SCORE_LOWER, COHERENCE_SCORE_SPAN
+        )
+        prominence_score = _scale_to_unit(
+            float(feats.get("prominence", 1.0)), PROMINENCE_SCORE_LOWER, PROMINENCE_SCORE_SPAN
+        )
+        snr_score = _scale_to_unit(
+            float(feats.get("snr_db", DEFAULT_SNR_DB)), SNR_SCORE_LOWER, SNR_SCORE_SPAN
+        )
+        agreement_score = float(feats.get("time_freq_agreement", 0.0))
+        bpm = float(feats.get("bpm", 0.0))
+        valid_bpm_score = 1.0 if (MIN_VALID_BPM <= bpm <= MAX_VALID_BPM) else 0.0
+
+        return (
+            COHERENCE_WEIGHT * coherence_score
+            + PROMINENCE_WEIGHT * prominence_score
+            + SNR_WEIGHT * snr_score
+            + AGREEMENT_WEIGHT * agreement_score
+            + VALID_BPM_WEIGHT * valid_bpm_score
+        )
+
+    def _blend_ml_probability(self, feats: dict[str, Any], heuristic_prob: float) -> float:
+        """Combine scikit-learn posterior probability (70%) with physiological rules (30%)."""
+        if self._model is None:
+            return heuristic_prob
+
+        feature_row = np.array(
+            [[float(feats.get(col, 0.0)) for col in FEATURE_COLS]], dtype=np.float64
+        )
+        if not np.all(np.isfinite(feature_row)):
+            return heuristic_prob
+
+        ml_prob = float(self._model.predict_proba(feature_row)[0, 1])
+        return ML_BLEND_WEIGHT * ml_prob + HEURISTIC_BLEND_WEIGHT * heuristic_prob
+
+    @staticmethod
+    def _evaluate_authenticity(feats: dict[str, Any], prob_real: float) -> tuple[bool, float]:
+        """Verify arterial forehead-to-cheek synchrony and compute verdict confidence."""
+        c_fl = float(feats.get("c_fl", 0.0))
+        c_fr = float(feats.get("c_fr", 0.0))
+        snr_db = float(feats.get("snr_db", DEFAULT_SNR_DB))
+        bpm = float(feats.get("bpm", 0.0))
+
+        # Using max(c_fl, c_fr) protects real humans when asymmetric room light shadows one cheek
+        best_cheek_sync = max(c_fl, c_fr)
+        worst_cheek_sync = min(c_fl, c_fr)
+
+        has_arterial_sync = best_cheek_sync >= REAL_ARTERIAL_SYNC
+        has_clean_signal = snr_db >= MIN_SIGNAL_SNR_DB
+        has_valid_bpm = MIN_VALID_BPM <= bpm <= MAX_VALID_BPM
+        is_real = (
+            has_arterial_sync
+            and has_clean_signal
+            and has_valid_bpm
+            and (prob_real >= REAL_PROB_THRESHOLD)
+        )
+
+        if is_real:
+            return True, prob_real
+
+        confidence = 1.0 - prob_real
+        both_antiphase = (c_fl < ANTIPHASE_CORR_LIMIT) and (c_fr < ANTIPHASE_CORR_LIMIT)
+        lacks_arterial_sync = best_cheek_sync < MIN_ARTERIAL_SYNC
+        if both_antiphase or lacks_arterial_sync:
+            boost = min(MAX_ANTIPHASE_CONFIDENCE_BOOST, abs(worst_cheek_sync))
+            confidence = max(confidence, FAKE_CONFIDENCE_FLOOR + boost)
+        return False, confidence

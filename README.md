@@ -1,111 +1,160 @@
-# PACEMAKER 🫀
-### AI-Generated Video & Deepfake Detection via Facial Blood Flow (rPPG)
+# PACEMAKER
 
-PACEMAKER is a real-time computer vision and biometric forensic system that detects AI-generated synthetic face videos and deepfakes (e.g. OpenAI Sora, Runway Gen-2/3, Pika, KlingAI, FaceForensics++) by analyzing microscopic facial blood volume pulse (Remote Photoplethysmography / rPPG).
+**Detecting AI-generated videos and deepfakes by looking for a human heartbeat.**
 
----
-
-## 🔬 Core Biological & Forensic Principle
-
-Real human cardiovascular activity pumps blood from the carotid artery upward through the facial and superficial temporal arteries, perfusing facial capillaries in rhythmic synchrony at ~540 nm (green light absorption). 
-
-State-of-the-art generative neural networks create visually convincing facial textures, but **lack underlying cardiovascular hemodynamics**:
-1. **Spatial Coherence & Arterial Synchrony**: In real humans, blood flows synchronously across the cranial midline (forehead) and malar cheeks ($r > 0.5$). Deepfakes exhibit uncorrelated or anti-phase generative pixel noise ($r < 0.1$ or negative).
-2. **Spectral Peak Prominence**: Real blood volume pulse concentrates power into a focused systolic peak ($\ge 2.5\times$ background noise); generative video artifacts disperse energy across broad spatial flicker.
-3. **Harmonic Coupling**: Real cardiac pulses exhibit a clear fundamental pulse $f_0$ and secondary dicrotic notch harmonic $2f_0$ (De Haan dual-harmonic model).
+PACEMAKER reads a live webcam feed or a video file and checks whether the face has real, steady blood flow underneath the skin. AI-generated faces look realistic to the eye, but they do not have a real heart pumping blood through them.
 
 ---
 
-## 🚀 Features
+## How It Works
 
-- **Real-Time PyQt6 Forensic Interface**:
-  - Live 📹 Camera Feed and 📁 Video File analysis.
-  - Real-time live pulse waveform oscilloscope.
-  - Live biometric telemetry cards: Heart Rate (BPM), Spatial Coherence, Peak Prominence, Cardiac SNR, and Real/Deepfake Verdict with confidence score.
-- **Roll-Compensated Anatomical ROI Tracker**:
-  - OpenCV YuNet ONNX deep face detector ($6.9\text{ ms}$ inference).
-  - Head-roll vector normal tracking keeps the forehead ROI anchored to the rigid frontal bone—safely above the eyebrows and below the hairline even under head tilt.
-  - EMA jitter stabilization eliminates frame-to-frame bounding box noise.
-- **Hardware-Adaptive Signal Processing**:
-  - Microsecond-precision wall-clock FPS tracking compensates for consumer webcam auto-exposure fluctuations ($7\text{–}30\text{ FPS}$).
-  - Causal streaming IIR bandpass filter streams the live pulse wave immediately from frame 1.
-  - POS (Plane-Orthogonal-to-Skin) and CHROM algorithm fusion cancels ambient lighting shifts and shadow artifacts.
-- **Trained Machine Learning Classifier**:
-  - 10-dimensional biometric feature vector space evaluated with scikit-learn ML pipeline.
-  - Trained on 348 instances from clinical human BVP datasets (**UBFC-rPPG**) and official forensic synthetic benchmarks (**Netherlands Forensic Institute**).
-  - Cross-validated at **99.1% accuracy** (0.9985 ROC-AUC).
+Every time a human heart beats, blood briefly rushes into the tiny vessels in the face. Blood absorbs green light more than red or blue light, so human skin subtly darkens and brightens with every beat. You cannot see this with your eyes, but a camera can measure it. This technique is called **rPPG** (remote photoplethysmography).
 
----
+The program runs in four simple steps:
 
-## 🛠️ Installation
+1. **Find the face and skin patches (`pacemaker/core/detector.py`)**
+   A lightweight face detector (YuNet) finds both eyes and places three small boxes on the **forehead**, **left cheek**, and **right cheek**. It averages the Red, Green, and Blue color inside each box on every frame.
 
-```bash
-# Clone the repository
-git clone https://github.com/gozetaph/pacemaker.git
-cd pacemaker
+2. **Turn raw color into a pulse wave (`pacemaker/core/rppg.py`)**
+   Normal room light, camera glare, and small head movements add noise. Over an 8-second window, the program cleans the color signal, keeps only heartbeat speeds (**45 to 144 beats per minute**), and removes slow drift and static.
 
-# Create and activate virtual environment
-python3 -m venv .venv
-source .venv/bin/activate
+3. **Measure the heartbeat (`pacemaker/core/features.py`)**
+   The program measures simple clues from the three waves:
+   - Do the forehead and cheeks rise and fall together?
+   - Is there one clear heartbeat speed?
+   - How strong is that beat compared to background noise?
+   - Does the wave look smooth and regular, or random?
 
-# Install dependencies
-pip install -r requirements.txt
-```
+4. **Decide REAL or FAKE (`pacemaker/core/classifier.py`)**
+   Those numbers go into a lightweight machine learning model (**Gradient Boosting**) combined with basic biological checks to produce a **REAL HUMAN** or **DEEPFAKE DETECTED** verdict.
 
 ---
 
-## 💻 Usage
+## The Math Behind It
 
-### Run the Forensic GUI Application
-```bash
-python main.py
-```
-*(Or use the global launcher `pacemaker`)*
+### 1. Keeping the boxes on the forehead when the head tilts
+Using the right eye $e_r$ and left eye $e_l$, we find the eye direction vector and turn it $90^\circ$ to always point straight up toward the forehead:
 
-1. Click **📹 Camera Feed** to inspect your live webcam feed.
-2. Click **📁 Video Feed** to choose and analyze a saved video file (`.mp4`, `.avi`, `.mov`).
+$$\vec{u}_{\text{eye}} = \frac{e_l - e_r}{\|e_l - e_r\|}, \qquad \vec{u}_{\text{up}} = \left(u_{\text{eye},y},\; -u_{\text{eye},x}\right)$$
 
-### Retrain / Update the Machine Learning Model
-```bash
-# Retrain using local training samples and benchmarks
-python train.py
+The forehead box sits directly above the midpoint between the eyes along $\vec{u}_{\text{up}}$, staying above the eyebrows and below the hairline.
 
-# Automatically fetch latest online clinical and deepfake datasets from Hugging Face
-python train.py --online
-```
-*(Or use the global launcher `pacemaker-train --online`)*
+### 2. Smoothing jitter
+To stop the boxes from shaking frame to frame, each box blends the new position with the previous one:
+
+$$B_t = \alpha B_{\text{new}} + (1 - \alpha) B_{t-1}$$
+
+where $\alpha = 0.30$.
+
+### 3. Removing lighting and glare (POS and CHROM)
+First, each color channel is divided by its average over time so skin tone and overall brightness cancel out:
+
+$$R_n = \frac{R}{\bar{R}}, \qquad G_n = \frac{G}{\bar{G}}, \qquad B_n = \frac{B}{\bar{B}}$$
+
+Then two standard rPPG formulas pull the pulse out of the noise:
+
+- **POS** (cancels shifting room light):
+  $$S_1 = G_n - B_n, \qquad S_2 = -2R_n + G_n + B_n, \qquad \text{POS} = S_1 + \frac{\sigma(S_1)}{\sigma(S_2)} S_2$$
+
+- **CHROM** (cancels shiny skin glare):
+  $$X = 3R_n - 2G_n, \qquad Y = 1.5R_n + G_n - 1.5B_n, \qquad \text{CHROM} = X - \frac{\sigma(X)}{\sigma(Y)} Y$$
+
+Both signals are scaled to the same strength and added together:
+
+$$P = \frac{\text{POS}}{\sigma(\text{POS})} + \frac{\text{CHROM}}{\sigma(\text{CHROM})}$$
+
+### 4. Keeping only heart-rate speeds
+A **Butterworth bandpass filter** keeps frequencies between **0.75 Hz and 2.40 Hz**, which matches:
+
+$$\text{BPM} = 60 \times f \quad \Longrightarrow \quad 45 \text{ to } 144 \text{ BPM}$$
+
+For irregular webcam frame rates, timestamps are first evenly spaced onto a 30 Hz grid using linear interpolation.
+
+### 5. Checking if the face pulses together (Coherence)
+We measure how well the forehead wave $x$ matches each cheek wave $y$ using **Pearson correlation**:
+
+$$r(x, y) = \frac{\sum (x_i - \bar{x})(y_i - \bar{y})}{\sqrt{\sum (x_i - \bar{x})^2 \sum (y_i - \bar{y})^2}}$$
+
+- Values near $+1$: both areas beat together (real blood flow).
+- Values near $0$ or negative: unrelated or opposite noise (likely fake).
+
+Overall spatial coherence is the average of forehead-to-left ($c_{fl}$) and forehead-to-right ($c_{fr}$):
+
+$$\text{Coherence} = \frac{c_{fl} + c_{fr}}{2}$$
+
+### 6. Finding heart rate and signal quality (FFT & SNR)
+Using Welch's frequency spectrum, we pick the strongest frequency peak $f_{\text{peak}}$ in the heart-rate band:
+
+- **Signal-to-Noise Ratio (dB)**: compares energy near the heartbeat ($f_{\text{peak}} \pm 0.15\text{ Hz}$) to the rest of the band:
+  $$\text{SNR}_{\text{dB}} = 10 \log_{10}\left(\frac{P_{\text{signal}}}{P_{\text{noise}}}\right)$$
+- **Prominence**: peak height divided by the median power (how clearly the heartbeat stands out).
+- **Entropy**: measures whether the energy sits in one clean rhythm (low) or spreads out like random noise (high).
+- **Zero-Crossing Rate (Hz)**: how many times the wave crosses zero per second, independent of camera frame rate.
+
+### 7. Final decision
+The final probability blends the trained machine learning model with simple pulse rules:
+
+$$P_{\text{final}} = 0.70 \times P_{\text{ML}} + 0.30 \times P_{\text{rules}}$$
+
+A feed is marked **REAL HUMAN** when:
+- $P_{\text{final}} \ge 0.40$
+- At least one cheek pulses in sync with the forehead ($\max(c_{fl}, c_{fr}) \ge 0.10$)
+- Signal quality is clean enough ($\text{SNR} \ge -5.5\text{ dB}$)
+- Heart rate is in a realistic human range ($48\text{–}140\text{ BPM}$)
 
 ---
 
-## 📁 Repository Structure
+## Project Structure
 
-```
+```text
 pacemaker/
-├── main.py                     # Primary GUI application entry point
-├── train.py                    # Training CLI pipeline
-├── requirements.txt            # Project dependencies
-├── CHANGES_LOG.txt             # Exhaustive 15-entry engineering and forensic audit log
+├── main.py             # Starts the desktop app
+├── train.py            # Trains and evaluates the classifier
+├── requirements.txt    # Required Python packages
 ├── pacemaker/
 │   ├── core/
-│   │   ├── detector.py         # YuNet deep face detection & anatomical ROI tracking
-│   │   ├── rppg.py             # POS/CHROM signal extraction & causal streaming filter
-│   │   ├── features.py         # 10-D biometric extraction (coherence, SNR, prominence)
-│   │   └── classifier.py       # ML classifier + multi-biometric decision engine
+│   │   ├── detector.py     # Face detection and ROI color sampling
+│   │   ├── rppg.py         # Resampling, POS + CHROM, and filtering
+│   │   ├── features.py     # Coherence, BPM, SNR, and wave features
+│   │   └── classifier.py   # Real vs fake decision logic
 │   ├── ui/
-│   │   └── app.py              # Modern dark-mode PyQt6 GUI with real-time waveform plotting
-│   └── models/
-│       └── face_detection_yunet_2023mar.onnx
+│   │   ├── app.py          # Main window and layout
+│   │   ├── worker.py       # Background camera/video thread
+│   │   ├── widgets.py      # Pulse graph, cards, and indicator bars
+│   │   └── theme.py        # Colors and styles
+│   └── train.py        # Model training pipeline
 ├── models/
-│   ├── classifier.joblib       # Trained ML biometric model
-│   └── face_detection_yunet_2023mar.onnx
-├── pre training/               # Baseline project state prior to training calibration
-├── post training/              # Post-training calibrated project state & 200-instance benchmark
-└── data/
-    ├── samples/                # Benchmark test videos (real_human, fake_sora, fake_runway)
-    └── last_trained_dataset.csv
+│   ├── face_detection_yunet_2023mar.onnx
+│   └── classifier.joblib
+└── tests/              # Unit tests
 ```
 
 ---
 
-## 📜 Audit & Change Log
-All technical architectural decisions, mathematical derivations, bug fixes, and calibration details are documented in [CHANGES_LOG.txt](CHANGES_LOG.txt).
+## Quick Start
+
+```bash
+# Install dependencies
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+# Run the app
+python main.py
+
+# Run the tests
+python -m unittest discover -s tests -v
+
+# Retrain the model (add --online to download public datasets)
+python train.py
+```
+
+If you want to try demo clips in the UI, place videos named `real_human.mp4`, `fake_sora.mp4`, `fake_runway.mp4`, `fake_kling.mp4`, or `fake_pika.mp4` inside `data/samples/` (or use **Open Video** to pick any video file).
+
+---
+
+## Notes & Limits
+
+- Works best with steady, even lighting on the face and minimal head movement.
+- Very strong on fully AI-generated faces, since they do not have real blood flow underneath the skin.
+- Harder on face-swap videos that blend a fake face over a real person's lighting and background.

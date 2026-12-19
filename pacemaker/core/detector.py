@@ -1,132 +1,173 @@
-import os
 import cv2
 import numpy as np
 
+from pacemaker import MODELS_DIR
 
-def _find_model(filename):
-    candidates = [
-        os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "models", filename),
-        os.path.join(os.path.dirname(os.path.dirname(__file__)), "models", filename),
-        os.path.join(os.getcwd(), "models", filename),
-        os.path.join(os.getcwd(), "pacemaker", "models", filename),
-    ]
-    existing = [c for c in candidates if os.path.isfile(c)]
-    if existing:
-        return max(existing, key=os.path.getmtime)
-    return candidates[0]
+YUNET_MODEL = MODELS_DIR / "face_detection_yunet_2023mar.onnx"
+ROI_REGIONS = ("forehead", "left_cheek", "right_cheek")
+
+DEFAULT_SCORE_THRESHOLD = 0.6
+DEFAULT_DETECTOR_INPUT_SIZE = (640, 480)
+MAX_DETECTION_DIMENSION = 1080
+MIN_COLOR_CHANNELS = 3
+MIN_FRAME_SIDE_PX = 2
+ROI_SMOOTHING_WEIGHT = 0.30
+MIN_EYE_DISTANCE_PX = 15.0
+
+# Anatomical landmark ratios relative to inter-ocular distance (keeps boxes off eyebrows & mouth shadows)
+FOREHEAD_UP_RATIO = 0.48
+FOREHEAD_WIDTH_RATIO = 0.58
+FOREHEAD_HEIGHT_RATIO = 0.26
+MIN_FOREHEAD_SIZE_PX = (28, 18)
+
+CHEEK_DOWN_RATIO = 0.35
+CHEEK_OUTWARD_RATIO = 0.10
+CHEEK_SIZE_RATIO = 0.38
+MIN_CHEEK_SIZE_PX = 22
+
+type Box = tuple[int, int, int, int]
 
 
-MODEL_PATH = _find_model("face_detection_yunet_2023mar.onnx")
+def empty_roi_buffers() -> dict[str, list[np.ndarray]]:
+    """Create empty RGB history lists for each tracked facial region."""
+    return {region: [] for region in ROI_REGIONS}
+
+
+def _clamp_box(center: np.ndarray, box_size: tuple[int, int], frame_size: tuple[int, int]) -> Box:
+    """Create a (x1, y1, x2, y2) bounding box clamped safely inside [0, frame_w] x [0, frame_h]."""
+    box_w, box_h = box_size
+    frame_w, frame_h = frame_size
+    cx, cy = int(center[0]), int(center[1])
+    x1 = min(frame_w, max(0, cx - box_w // 2))
+    y1 = min(frame_h, max(0, cy - box_h // 2))
+    x2 = min(frame_w, max(0, cx + box_w // 2))
+    y2 = min(frame_h, max(0, cy + box_h // 2))
+    return (x1, y1, x2, y2)
 
 
 class FaceTracker:
-    def __init__(self, score_threshold=0.6):
-        self._detector = None
-        if os.path.isfile(MODEL_PATH):
-            try:
-                self._detector = cv2.FaceDetectorYN.create(MODEL_PATH, "", (640, 480), score_threshold)
-            except Exception as e:
-                print(f"[FaceTracker] YuNet load error: {e}, falling back to Haar cascade")
+    """Detects the primary face and tracks three pulse-rich skin regions (Forehead & Cheeks)."""
 
-        self._cascade = None
-        if self._detector is None:
-            self._cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    def __init__(self, score_threshold: float = DEFAULT_SCORE_THRESHOLD) -> None:
+        if not YUNET_MODEL.is_file():
+            raise FileNotFoundError(f"Missing YuNet face model: {YUNET_MODEL}")
 
-        self._smooth_rois = None
-        self._alpha = 0.30
+        self._detector = cv2.FaceDetectorYN.create(
+            str(YUNET_MODEL), "", DEFAULT_DETECTOR_INPUT_SIZE, score_threshold
+        )
+        self._smoothed_boxes: dict[str, np.ndarray] | None = None
 
-    def detect_and_extract_rois(self, frame):
-        h, w = frame.shape[:2]
+    def reset(self) -> None:
+        """Clear smoothed ROI history after face loss or video loop discontinuities."""
+        self._smoothed_boxes = None
 
-        if self._detector is not None:
-            # Optimize high-res phone/4K videos: downscale detection input to max 1080p
-            max_dim = 1080
-            if max(h, w) > max_dim:
-                scale = float(max_dim) / max(h, w)
-                dw, dh = int(w * scale), int(h * scale)
-                small_frame = cv2.resize(frame, (dw, dh), interpolation=cv2.INTER_AREA)
-                self._detector.setInputSize((dw, dh))
-                _, faces = self._detector.detect(small_frame)
-                inv_scale = 1.0 / scale
-            else:
-                self._detector.setInputSize((w, h))
-                _, faces = self._detector.detect(frame)
-                inv_scale = 1.0
+    def detect_and_extract_rois(
+        self, frame: np.ndarray
+    ) -> tuple[dict[str, Box] | None, dict[str, np.ndarray] | None]:
+        """Locate forehead and cheek boxes on a BGR frame and return smoothed boxes + mean RGB."""
+        if (
+            frame is None
+            or frame.size == 0
+            or frame.ndim != 3
+            or frame.shape[2] < MIN_COLOR_CHANNELS
+            or min(frame.shape[:2]) < MIN_FRAME_SIDE_PX
+        ):
+            self.reset()
+            return None, None
 
-            if faces is not None and len(faces) > 0:
-                # Always select primary face with highest confidence score
-                faces = sorted(faces, key=lambda f: float(f[-1]), reverse=True)
-                face = faces[0]
-                lms = face[4:14].reshape((5, 2)) * inv_scale
-                re, le, nose, rm, lm = lms[0], lms[1], lms[2], lms[3], lms[4]
-                eye_vec = le - re
-                eye_dist = max(15.0, float(np.linalg.norm(eye_vec)))
-                u_eye = eye_vec / eye_dist
-                u_up = np.array([u_eye[1], -u_eye[0]], dtype=np.float32)
-                mid_eyes = (re + le) / 2.0
+        bgr_frame = frame[:, :, :MIN_COLOR_CHANNELS]
+        eyes = self._detect_eye_landmarks(bgr_frame)
+        if eyes is None:
+            self.reset()
+            return None, None
 
-                # Forehead ROI: centered over mid-frontal bone (elevated 0.48 * eye_dist above eyes)
-                # Bottom edge sits 0.35 * eye_dist above eyes, completely clearing eyebrows
-                # Top edge sits 0.61 * eye_dist above eyes, completely clearing hairline
-                fh_center = mid_eyes + u_up * (0.48 * eye_dist)
-                fh_w = max(28, int(eye_dist * 0.58))
-                fh_h = max(18, int(eye_dist * 0.26))
-                fh_cx, fh_cy = int(fh_center[0]), int(fh_center[1])
+        frame_h, frame_w = bgr_frame.shape[:2]
+        raw_rois = self._compute_anatomical_rois(eyes[0], eyes[1], (frame_w, frame_h))
+        smoothed_rois = self._smooth_rois(raw_rois)
+        roi_means = self._sample_mean_rgb(bgr_frame, smoothed_rois)
+        return smoothed_rois, roi_means
 
-                # Malar Cheeks: capillary beds on zygomatic arch, avoiding nose and lips
-                down_offset = -u_up * (0.35 * eye_dist)
-                rc_center = re + down_offset - u_eye * (0.10 * eye_dist)
-                lc_center = le + down_offset + u_eye * (0.10 * eye_dist)
-
-                rc_w = max(22, int(eye_dist * 0.38))
-                rc_h = max(22, int(eye_dist * 0.38))
-                rc_cx, rc_cy = int(rc_center[0]), int(rc_center[1])
-
-                lc_w = max(22, int(eye_dist * 0.38))
-                lc_h = max(22, int(eye_dist * 0.38))
-                lc_cx, lc_cy = int(lc_center[0]), int(lc_center[1])
-
-                raw_rois = {
-                    "forehead": (max(0, fh_cx - fh_w // 2), max(0, fh_cy - fh_h // 2), min(w, fh_cx + fh_w // 2), min(h, fh_cy + fh_h // 2)),
-                    "right_cheek": (max(0, rc_cx - rc_w // 2), max(0, rc_cy - rc_h // 2), min(w, rc_cx + rc_w // 2), min(h, rc_cy + rc_h // 2)),
-                    "left_cheek": (max(0, lc_cx - lc_w // 2), max(0, lc_cy - lc_h // 2), min(w, lc_cx + lc_w // 2), min(h, lc_cy + lc_h // 2)),
-                }
-                return self._finalize_rois(raw_rois, frame)
-
-        if self._cascade is not None:
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            faces = self._cascade.detectMultiScale(gray, 1.1, 4, minSize=(60, 60))
-            if len(faces) > 0:
-                fx, fy, fw, fh = faces[0]
-                raw_rois = {
-                    "forehead": (int(fx + 0.25 * fw), int(fy + 0.12 * fh), int(fx + 0.75 * fw), int(fy + 0.30 * fh)),
-                    "left_cheek": (int(fx + 0.15 * fw), int(fy + 0.50 * fh), int(fx + 0.40 * fw), int(fy + 0.72 * fh)),
-                    "right_cheek": (int(fx + 0.60 * fw), int(fy + 0.50 * fh), int(fx + 0.85 * fw), int(fy + 0.72 * fh)),
-                }
-                return self._finalize_rois(raw_rois, frame)
-
-        return None, None
-
-    def _finalize_rois(self, raw_rois, frame):
-        if self._smooth_rois is None:
-            self._smooth_rois = {k: np.array(v, dtype=np.float32) for k, v in raw_rois.items()}
+    def _detect_eye_landmarks(self, frame: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+        """Run YuNet on a <=1080p view of the frame and return (right_eye, left_eye) coordinates."""
+        frame_h, frame_w = frame.shape[:2]
+        largest_side = max(frame_h, frame_w)
+        if largest_side > MAX_DETECTION_DIMENSION:
+            scale = MAX_DETECTION_DIMENSION / float(largest_side)
+            detect_size = (max(1, int(frame_w * scale)), max(1, int(frame_h * scale)))
+            detect_input = cv2.resize(frame, detect_size, interpolation=cv2.INTER_AREA)
+            inv_scale = 1.0 / scale
         else:
-            for k in raw_rois:
-                self._smooth_rois[k] = self._alpha * np.array(raw_rois[k], dtype=np.float32) + (1.0 - self._alpha) * self._smooth_rois[k]
+            detect_size = (frame_w, frame_h)
+            detect_input = frame
+            inv_scale = 1.0
 
-        final_rois = {k: self._smooth_rois[k].astype(int) for k in self._smooth_rois}
-        roi_means = {}
+        self._detector.setInputSize(detect_size)
+        _, faces = self._detector.detect(detect_input)
+        if faces is None or len(faces) == 0:
+            return None
 
-        for k, (x1, y1, x2, y2) in final_rois.items():
-            if x2 > x1 and y2 > y1:
-                patch = frame[y1:y2, x1:x2]
-                if patch.size > 0:
-                    # Extract full mean [R, G, B] triplet from BGR frame
-                    bgr_mean = patch.mean(axis=(0, 1))
-                    roi_means[k] = np.array([bgr_mean[2], bgr_mean[1], bgr_mean[0]], dtype=np.float32)
-                else:
-                    roi_means[k] = np.zeros(3, dtype=np.float32)
+        best_face = max(faces, key=lambda face: float(face[-1]))
+        landmarks = best_face[4:14].reshape((5, 2)) * inv_scale
+        return landmarks[0], landmarks[1]
+
+    @staticmethod
+    def _compute_anatomical_rois(
+        right_eye: np.ndarray, left_eye: np.ndarray, frame_size: tuple[int, int]
+    ) -> dict[str, Box]:
+        """Anchor roll-compensated forehead and cheek boxes to the inter-ocular axis."""
+        eye_vec = left_eye - right_eye
+        eye_dist = max(MIN_EYE_DISTANCE_PX, float(np.linalg.norm(eye_vec)))
+        eye_axis = eye_vec / eye_dist
+        up_axis = np.array([eye_axis[1], -eye_axis[0]], dtype=np.float32)
+        mid_eyes = (right_eye + left_eye) / 2.0
+
+        forehead_center = mid_eyes + up_axis * (FOREHEAD_UP_RATIO * eye_dist)
+        forehead_size = (
+            max(MIN_FOREHEAD_SIZE_PX[0], int(eye_dist * FOREHEAD_WIDTH_RATIO)),
+            max(MIN_FOREHEAD_SIZE_PX[1], int(eye_dist * FOREHEAD_HEIGHT_RATIO)),
+        )
+
+        down_shift = -up_axis * (CHEEK_DOWN_RATIO * eye_dist)
+        outward_shift = eye_axis * (CHEEK_OUTWARD_RATIO * eye_dist)
+        cheek_side = max(MIN_CHEEK_SIZE_PX, int(eye_dist * CHEEK_SIZE_RATIO))
+        cheek_size = (cheek_side, cheek_side)
+
+        return {
+            "forehead": _clamp_box(forehead_center, forehead_size, frame_size),
+            "right_cheek": _clamp_box(right_eye + down_shift - outward_shift, cheek_size, frame_size),
+            "left_cheek": _clamp_box(left_eye + down_shift + outward_shift, cheek_size, frame_size),
+        }
+
+    def _smooth_rois(self, raw_rois: dict[str, Box]) -> dict[str, Box]:
+        """Apply exponential moving average smoothing so subtle pixel jitter does not corrupt rPPG."""
+        if self._smoothed_boxes is None:
+            self._smoothed_boxes = {
+                region: np.array(box, dtype=np.float32) for region, box in raw_rois.items()
+            }
+        else:
+            keep_weight = 1.0 - ROI_SMOOTHING_WEIGHT
+            for region, box in raw_rois.items():
+                self._smoothed_boxes[region] = (
+                    ROI_SMOOTHING_WEIGHT * np.array(box, dtype=np.float32)
+                    + keep_weight * self._smoothed_boxes[region]
+                )
+
+        return {
+            region: (int(box[0]), int(box[1]), int(box[2]), int(box[3]))
+            for region, box in self._smoothed_boxes.items()
+        }
+
+    @staticmethod
+    def _sample_mean_rgb(frame: np.ndarray, rois: dict[str, Box]) -> dict[str, np.ndarray]:
+        """Compute average [R, G, B] color inside each BGR frame patch."""
+        roi_means: dict[str, np.ndarray] = {}
+        for region, (x1, y1, x2, y2) in rois.items():
+            patch = frame[y1:y2, x1:x2]
+            if patch.size > 0:
+                mean_bgr = patch.mean(axis=(0, 1))
+                roi_means[region] = np.array(
+                    [mean_bgr[2], mean_bgr[1], mean_bgr[0]], dtype=np.float32
+                )
             else:
-                roi_means[k] = np.zeros(3, dtype=np.float32)
-
-        return final_rois, roi_means
+                roi_means[region] = np.zeros(3, dtype=np.float32)
+        return roi_means

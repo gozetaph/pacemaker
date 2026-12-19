@@ -1,25 +1,21 @@
-# Byte-compiled / optimized / DLL files
+# Python caches
 __pycache__/
 *.py[cod]
-*$py.class
 *.so
 
-# Virtual environment
+# Virtual environments
 .venv/
 .venv*/
-env/
 venv/
-ENV/
+env/
 
-# Cloned reference research repositories
-nfi_rppg/
-yarppg/
+# Local datasets, caches, archives, and internal docs (kept off GitHub)
+data/
+docs/
+pre_training.zip
+.agents/
 
-# Scratch and temporary files
-scratch/
-*.tmp
-
-# IDE & OS files
+# OS & editor files
 .DS_Store
 Thumbs.db
 .idea/
