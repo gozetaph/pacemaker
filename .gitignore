@@ -9,9 +9,8 @@ __pycache__/
 venv/
 env/
 
-# Local datasets, caches, archives, and internal docs (kept off GitHub)
+# Local datasets, caches, archives, and workspace skills (kept off GitHub)
 data/
-docs/
 pre_training.zip
 .agents/
 

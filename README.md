@@ -2,6 +2,8 @@
 
 **Detecting AI-generated videos and deepfakes by looking for a human heartbeat.**
 
+All documentation and the full history of changes for this project are located in [docs/CHANGES_LOG.txt](docs/CHANGES_LOG.txt).
+
 PACEMAKER reads a live webcam feed or a video file and checks whether the face has real, steady blood flow underneath the skin. AI-generated faces look realistic to the eye, but they do not have a real heart pumping blood through them.
 
 ---
@@ -126,6 +128,8 @@ pacemaker/
 ├── models/
 │   ├── face_detection_yunet_2023mar.onnx
 │   └── classifier.joblib
+├── docs/
+│   └── CHANGES_LOG.txt # Full project documentation and change log
 └── tests/              # Unit tests
 ```
 
