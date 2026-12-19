@@ -114,10 +114,11 @@ The final probability blends the trained machine learning model with simple puls
 $$P_{\text{final}} = 0.70 \times P_{\text{ML}} + 0.30 \times P_{\text{rules}}$$
 
 A feed is marked **REAL HUMAN** when:
-- $P_{\text{final}} \ge 0.40$
-- At least one cheek pulses in sync with the forehead ($\max(c_{fl}, c_{fr}) \ge 0.10$)
-- Signal quality is clean enough ($\text{SNR} \ge -5.5\text{ dB}$)
-- Heart rate is in a realistic human range ($48\text{–}140\text{ BPM}$)
+
+- Final probability is at least **0.40** (`P_final ≥ 0.40`)
+- At least one cheek pulses in sync with the forehead (`max(c_fl, c_fr) ≥ 0.10`)
+- Signal quality is clean enough (`SNR ≥ -5.5 dB`)
+- Heart rate is in a realistic human range (**48 to 140 BPM**)
 
 **Short words used in this section:**
 - **POS**: Plane-Orthogonal-to-Skin (a math method that removes room-light changes)
